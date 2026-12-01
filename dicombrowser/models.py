@@ -24,77 +24,46 @@ from PyQt5 import QtGui
 from .dicom import KEYWORD_NAME_MAP
 
 
-def fill_attrs(model, dcm, regex=None, maxValueSize=256):
-    """Fill the model with the attrs from `dcm`."""
-    try:
-        regex = re.compile(str(regex), re.DOTALL)
-    except:
-        regex = ""  # no regex or bad pattern
-
-    def _dataset_to_item(parent, d):
-        """Add every element in `d` to the QStandardItem object `parent`, this will be recursive for list elements."""
-        for elem in d:
-            value = _elem_to_value(elem)
-            tag = "(%04x, %04x)" % (elem.tag.group, elem.tag.elem)
-            parent1 = QtGui.QStandardItem(str(elem.name))
-            tagitem = QtGui.QStandardItem(tag)
-
-            if isinstance(value, str):
-                origvalue = value
-
-                if len(value) > maxValueSize:
-                    origvalue = repr(value)
-                    value = value[:maxValueSize] + "..."
-
-                try:
-                    value = value.decode("ascii")
-                    if "\n" in value or "\r" in value:  # multiline text data should be shown as repr
-                        value = repr(value)
-                except:
-                    value = repr(value)
-
-                if not regex or re.search(regex, str(elem.name) + tag + value) is not None:
-                    item = QtGui.QStandardItem(value)
-                    # original value is stored directly or as repr() form for tag value item, used later when copying
-                    item.setData(origvalue)
-
-                    parent.appendRow([parent1, tagitem, item])
-
-            elif value is not None and len(value) > 0:
-                parent.appendRow([parent1, tagitem])
-                for v in value:
-                    parent1.appendRow(v)
-
-    def _elem_to_value(elem):
-        """Return the value in `elem`, which will be a string or a list of QStandardItem objects if elem.VR=='SQ'."""
-        value = None
-        if elem.VR == "SQ":
-            value = []
-
-            for i, item in enumerate(elem):
-                parent1 = QtGui.QStandardItem("%s %i" % (elem.name, i))
-                _dataset_to_item(parent1, item)
-
-                if not regex or parent1.hasChildren():  # discard sequences whose children have been filtered out
-                    value.append(parent1)
-
-        elif elem.name != "Pixel Data":
-            value = str(elem.value)
-
-        return value
-
-    tparent = QtGui.QStandardItem("Attributes")  # create a parent node for all attributes, used for copying data
-    model.appendRow([tparent])
-    _dataset_to_item(tparent, dcm)
-
-
 class AttrItemModel(QtGui.QStandardItemModel):
     """Manages a list of attributes from a single Dicom file."""
 
-    def fill_attrs(self, dcm, columns, regex=None, maxValueSize=256):
+    def fill_attrs(self, dcm, columns, regex=None, max_value_len=256):
         self.clear()
         self.setHorizontalHeaderLabels(columns)
-        fill_attrs(self, dcm, regex, maxValueSize)  # actual code in a separate function to be usable elsewhere
+        self._iter_attrs(dcm, self, regex, max_value_len)
+
+    def _iter_attrs(self, dcm, parent, regex=None, max_value_len=256):
+        for elem in dcm:
+            tag = f"{elem.tag.group:04x},{elem.tag.elem:04x}"
+            value = str(elem.value)
+
+            elem_parent = QtGui.QStandardItem(str(elem.name))
+            tagitem = QtGui.QStandardItem(tag)
+
+            if elem.name == "Pixel Data":
+                value = f"{len(elem.value)}"
+            elif len(value) > max_value_len:
+                value = value[:max_value_len] + "..."
+
+            try:
+                value = value.decode("ascii")
+                if "\n" in value or "\r" in value:  # multiline text data should be shown as repr
+                    value = repr(value)
+            except:
+                pass
+
+            if not regex or re.search(regex, f"{elem.name} {tag} {value}", re.DOTALL) is not None:
+                if elem.VR == "SQ":
+                    value = f"-- {len(elem.value)} Items --"
+                    for i, item in enumerate(elem):
+                        item_parent = QtGui.QStandardItem(f"-- {i} --")
+                        self._iter_attrs(item, item_parent, regex, max_value_len)
+
+                        # discard items entirely whose children have been filtered out
+                        if not regex or item_parent.hasChildren():
+                            elem_parent.appendRow(item_parent)
+
+                parent.appendRow([elem_parent, tagitem, QtGui.QStandardItem(value)])
 
 
 class SeriesTreeModel(QtGui.QStandardItemModel):
