@@ -16,16 +16,16 @@
 # You should have received a copy of the GNU General Public License along
 # with this program (LICENSE.txt).  If not, see <http://www.gnu.org/licenses/>
 
-import re
 import sys
 from multiprocessing import freeze_support
 
 from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.containers import Center, Horizontal, Vertical
-from textual.widgets import DataTable, Footer, Header, Input, Label, ProgressBar, Static
+from textual.widgets import DataTable, Footer, Header, Input, Label, ProgressBar
 
 from dicombrowser.dicom import ATTR_TREE_COLUMNS, SERIES_LIST_COLUMNS, DicomSeries, load_dicom_source
+from dicombrowser.models import iter_str_attrs
 
 CSS = """
 DataTable#series {
@@ -36,8 +36,8 @@ ProgressBar {
     width: 95%;
 }
 
-Static { 
-    height: 100%;
+Vertical#attr_v {
+    height: 1fr;
 }
 
 /* Target the inner rendered bar component inside the ProgressBar */
@@ -52,37 +52,10 @@ Horizontal#sel_image_h {
 """
 
 
-def iter_attrs(dcm, regex=None, max_value_len=256, prefix=""):
-    for elem in dcm:
-        tag = f"{elem.tag.group:04x},{elem.tag.elem:04x}"
-        value = str(elem.value)
-
-        if elem.name == "Pixel Data":
-            value = f"{len(elem.value)}"
-        elif len(value) > max_value_len:
-            value = value[:max_value_len] + "..."
-
-        try:
-            value = value.decode("ascii")
-            if "\n" in value or "\r" in value:  # multiline text data should be shown as repr
-                value = repr(value)
-        except:
-            pass
-
-        if elem.VR == "SQ":
-            yield prefix + elem.name, tag, f"-- {len(elem.value)} Items --"
-
-            for subvalue in elem:
-                yield from iter_attrs(subvalue, regex, max_value_len, prefix + "  ")
-                yield prefix + "  ----", "----", "----"
-        elif not regex or re.search(regex, f"{elem.name} {tag} {value}", re.DOTALL) is not None:
-            yield prefix + elem.name, tag, value
-
-
 class ClickableProgressBar(ProgressBar):
     ProgressBar.BAR_RENDERABLE.HALF_BAR_LEFT = "▐"
     ProgressBar.BAR_RENDERABLE.BAR = "█"
-    ProgressBar.BAR_RENDERABLE.HALF_BAR_RIGHT= "▌"
+    ProgressBar.BAR_RENDERABLE.HALF_BAR_RIGHT = "▌"
 
     class Seeked(events.Event):
         def __init__(self, value: float) -> None:
@@ -136,23 +109,23 @@ class DicomBrowserCLI(App):
             with Center():
                 yield self.sel_image
 
-        with Vertical():  # needed to ensure table's size and position are correct
+        with Vertical(id="attr_v"):  # needed to ensure table's size and position are correct
             with Horizontal(id="regex_h"):  # filter regex text box
                 yield Label("Filter: ")
                 yield self.attr_regex
 
             yield self.attr_table
-            yield Static()
 
         yield Footer()
 
     @work(thread=True)
     def on_mount(self):
-        def _stat(_, count, total):
-            title = self.TITLE if total == 0 else f"Loading {src!r} ({count}/{total})"
-            self.call_from_thread(setattr, self.app, "title", title)
-
         for src in self.argv:
+
+            def _stat(_, count, total):
+                title = self.TITLE if total == 0 else f"Loading {src!r} ({count}/{total})"
+                self.call_from_thread(setattr, self.app, "title", title)
+
             self.call_from_thread(self._add_series, src, load_dicom_source(src, _stat))
 
     def _add_series(self, src: str, series: list[DicomSeries]):
@@ -177,14 +150,11 @@ class DicomBrowserCLI(App):
         dcm = self.selected_series.get_attr_object(self.sel_image_idx)
         saved_coord = self.attr_table.cursor_coordinate
         self.attr_table.clear()
-        self.attr_table.add_rows(iter_attrs(dcm, self.attr_regex.value))
+        self.attr_table.add_rows(iter_str_attrs(dcm, self.attr_regex.value))
 
         target_row = min(saved_coord.row, max(0, len(self.attr_table.rows) - 1))
         target_col = min(saved_coord.column, max(0, len(self.attr_table.columns) - 1))
         self.attr_table.move_cursor(row=target_row, column=target_col, scroll=False)
-
-    def action_toggle_dark(self) -> None:
-        self.theme = "textual-dark" if self.theme == "textual-light" else "textual-light"
 
     def action_prev_image(self):
         self._select_image(self.sel_image_idx - 1)

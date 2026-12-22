@@ -21,7 +21,46 @@ import re
 
 from PyQt5 import QtGui
 
-from .dicom import KEYWORD_NAME_MAP
+from dicombrowser.dicom import KEYWORD_NAME_MAP
+
+
+def _get_elem_value_str(elem, max_value_len):
+    value = str(elem.value)
+
+    if elem.name == "Pixel Data":
+        value = f"{len(elem.value)}"
+    elif len(value) > max_value_len:
+        value = value[:max_value_len] + "..."
+
+    try:
+        value = value.decode("ascii")
+        if "\n" in value or "\r" in value:  # multiline text data should be shown as repr
+            value = repr(value)
+    except:
+        pass
+
+    return value
+
+
+def _get_elem_tag_str(elem):
+    return f"{elem.tag.group:04x},{elem.tag.elem:04x}"
+
+
+def iter_str_attrs(dcm, regex=None, max_value_len=256, prefix=""):
+    """Generates (name, tag, value) string triples from the elements of `dcm` recursively."""
+    for elem in dcm:
+        tag = _get_elem_tag_str(elem)
+
+        if elem.VR == "SQ":
+            yield prefix + elem.name, tag, f"-- {len(elem.value)} Items --"
+
+            for subvalue in elem:
+                yield from iter_str_attrs(subvalue, regex, max_value_len, prefix + "  ")
+                yield prefix + "  ----", "----", "----"
+        else:
+            value = _get_elem_value_str(elem, max_value_len)
+            if not regex or re.search(regex, f"{elem.name} {tag} {value}", re.DOTALL) is not None:
+                yield prefix + elem.name, tag, value
 
 
 class AttrItemModel(QtGui.QStandardItemModel):
@@ -34,23 +73,10 @@ class AttrItemModel(QtGui.QStandardItemModel):
 
     def _iter_attrs(self, dcm, parent, regex=None, max_value_len=256):
         for elem in dcm:
-            tag = f"{elem.tag.group:04x},{elem.tag.elem:04x}"
-            value = str(elem.value)
-
+            tag = _get_elem_tag_str(elem)
+            value = _get_elem_value_str(elem, max_value_len)
             elem_parent = QtGui.QStandardItem(str(elem.name))
             tagitem = QtGui.QStandardItem(tag)
-
-            if elem.name == "Pixel Data":
-                value = f"{len(elem.value)}"
-            elif len(value) > max_value_len:
-                value = value[:max_value_len] + "..."
-
-            try:
-                value = value.decode("ascii")
-                if "\n" in value or "\r" in value:  # multiline text data should be shown as repr
-                    value = repr(value)
-            except:
-                pass
 
             if not regex or re.search(regex, f"{elem.name} {tag} {value}", re.DOTALL) is not None:
                 if elem.VR == "SQ":
