@@ -225,8 +225,12 @@ class DicomSeries(object):
             self.imgcache[idx] = img
 
     def sort_filenames(self):
-        """Concurrently sort filenames and associated attributes lists."""
-        self.filenames, self.loadattrs = zip(*sorted(zip(self.filenames, self.loadattrs)))
+        """Concurrently sort filenames and associated attributes lists, and update the cache indices accordingly."""
+        order = sorted(range(len(self.filenames)), key=self.filenames.__getitem__)
+        self.filenames = [self.filenames[i] for i in order]
+        self.loadattrs = [self.loadattrs[i] for i in order]
+        self.attrcache = {new: self.attrcache[old] for new, old in enumerate(order) if old in self.attrcache}
+        self.imgcache = {new: self.imgcache[old] for new, old in enumerate(order) if old in self.imgcache}
 
     @property
     def num_files(self):
