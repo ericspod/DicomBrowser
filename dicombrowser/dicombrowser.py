@@ -29,7 +29,7 @@ from multiprocessing import freeze_support
 import numpy as np
 import pyqtgraph as pg
 from PyQt5 import QtCore, QtGui, QtWidgets, uic
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QModelIndex
 
 from dicombrowser import res
 from dicombrowser._version import __version__
@@ -158,13 +158,12 @@ class DicomBrowser(QtWidgets.QMainWindow, Ui_DicomBrowserWin):
         self.seriesView.expandAll()
         self.series_model.layoutChanged.emit()
 
-    def _series_view_current_changed(self, current, prev):
+    def _series_view_current_changed(self, current: QModelIndex, _: QModelIndex):
         """Called when a series is selected, if different set the viewed series to be visible."""
-        if current.row() != prev.row():
-            item: QtGui.QStandardItem = self.series_model.itemFromIndex(current)
-            if item is not None:
-                self.selected_series = item.data()
-                self.set_series_image(self.imageSlider.value(), True)
+        item: QtGui.QStandardItem = self.series_model.itemFromIndex(current)
+        if item is not None and item.data() is not self.selected_series:
+            self.selected_series = item.data()
+            self.set_series_image(self.imageSlider.value(), True)
 
     def _series_view_resize(self):
         """Resizes self.seriesView columns to contents, setting the last section to stretch."""

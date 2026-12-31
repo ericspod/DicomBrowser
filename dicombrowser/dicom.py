@@ -100,6 +100,23 @@ def get_scaled_image(dcm):
         return None
 
 
+def load_dicom_source(path: str, statusfunc=lambda s, c, n: None, numprocs: int | None = None) -> list["DicomSeries"]:
+    """
+    Load all Dicom files from the directory, single file, or zip file `path`. See other load functions for arguments.
+    """
+    if os.path.isdir(path):
+        return load_dicom_dir(path, statusfunc, numprocs)
+    else:
+        dcm_file_attrs = load_dicom_file(path)
+        if dcm_file_attrs is not None:
+            filename, dcm = dcm_file_attrs
+            series = DicomSeries(dcm.get("SeriesInstanceUID", "???"), os.path.dirname(path))
+            series.add_file(filename, dcm)
+            return [series]
+
+        return load_dicom_zip(path, statusfunc)
+
+
 def load_dicom_file(filename):
     """Load the Dicom file `filename`, returns the filename and an abbreviated attribute dictionary."""
     try:
@@ -108,11 +125,6 @@ def load_dicom_file(filename):
         return filename, attrs
     except errors.InvalidDicomError:
         pass
-
-
-def load_dicom_source(path: str, statusfunc=lambda s, c, n: None, numprocs: int | None = None) -> list["DicomSeries"]:
-    """Load all the Dicom files from the directory or zip file `path`. See other load functions for arguments."""
-    return load_dicom_dir(path, statusfunc, numprocs) if os.path.isdir(path) else load_dicom_zip(path, statusfunc)
 
 
 def load_dicom_dir(rootdir, statusfunc=lambda s, c, n: None, numprocs: int | None = None) -> list["DicomSeries"]:
@@ -171,7 +183,7 @@ def load_dicom_zip(filename, statusfunc=lambda s, c, n: None) -> list["DicomSeri
             s = BytesIO(z.read(n))
 
             try:
-                dcm = dicomio.dcmread(s)
+                dcm = dicomio.dcmread(s)  # read everything including pixel data to avoid rereading zip file
             except errors.InvalidDicomError:
                 pass  # ignore files which aren't Dicom files, various exceptions raised so no concise way to do this
             else:
