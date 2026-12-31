@@ -19,6 +19,7 @@
 DicomBrowser - simple lightweight Dicom browsing application.
 """
 
+from collections.abc import Sequence
 import importlib.resources as pkg_resources
 import os
 import re
@@ -28,8 +29,8 @@ from multiprocessing import freeze_support
 
 import numpy as np
 import pyqtgraph as pg
-from PyQt5 import QtCore, QtGui, QtWidgets, uic
-from PyQt5.QtCore import Qt, QModelIndex
+from PyQt5 import QtGui, QtWidgets, uic
+from PyQt5.QtCore import pyqtSignal, QDir, Qt, QModelIndex, QThreadPool
 
 from dicombrowser import res
 from dicombrowser._version import __version__
@@ -51,8 +52,8 @@ class DicomBrowser(QtWidgets.QMainWindow, Ui_DicomBrowserWin):
     inherits from the type loaded from the .ui file in the resources.
     """
 
-    statusSignal = QtCore.pyqtSignal(str, int, int)  # signal for updating the status bar asynchronously
-    updateSignal = QtCore.pyqtSignal(str, object)  # signal for updating the source list and series table
+    statusSignal = pyqtSignal(str, int, int)  # signal for updating the status bar asynchronously
+    updateSignal = pyqtSignal(str, object)  # signal for updating the source list and series table
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -105,7 +106,7 @@ class DicomBrowser(QtWidgets.QMainWindow, Ui_DicomBrowserWin):
 
     def keyPressEvent(self, e):
         """Close the window if escape is pressed, otherwise do as inherited."""
-        if e.key() == QtCore.Qt.Key_Escape:
+        if e.key() == Qt.Key_Escape:
             self.close()
         else:
             super().keyPressEvent(e)
@@ -116,31 +117,33 @@ class DicomBrowser(QtWidgets.QMainWindow, Ui_DicomBrowserWin):
         self.seriesSplit.moveSplitter(200, 1)
         self.viewMetaSplitter.moveSplitter(600, 1)
 
-    def add_source(self, src: str | None):
-        """Given `src`, a directory/file/zip path, load data in a separate thread if `src` is not empty."""
-        if src:
-            self.last_dir = os.path.dirname(src)
+    def add_sources(self, srcs: Sequence[str]):
+        """
+        Load every source file or directory in `srcs` in a separate thread, skipping any empty items.
+        """
 
-            def _load_source():
-                series = load_dicom_source(src, self.statusSignal.emit)
+        def _load_sources():
+            for src in srcs:
+                if src:
+                    series = load_dicom_source(src, self.statusSignal.emit)
 
-                if series and all(len(s.filenames) > 0 for s in series):
-                    for s in series:
-                        s.sort_filenames()  # sort series contents by filename
+                    if series and all(len(s.filenames) > 0 for s in series):
+                        for s in series:
+                            s.sort_filenames()  # sort series contents by filename
 
-                    self.updateSignal.emit(src, series)
+                        self.updateSignal.emit(src, series)
 
-            QtCore.QThreadPool.globalInstance().start(_load_source)
+        QThreadPool.globalInstance().start(_load_sources)
 
     def _open_dir_dialog(self):
         """Opens the open file dialog to choose a directory to scan for Dicoms."""
         rootdir = str(QtWidgets.QFileDialog.getExistingDirectory(self, "Choose Source Directory", self.last_dir))
-        self.add_source(rootdir)
+        self.add_sources([rootdir])
 
     def _open_zip_dialog(self):
         """Opens the open file dialog to choose a zip file to scan for Dicoms."""
         zipfile = QtWidgets.QFileDialog.getOpenFileName(self, "Choose Zip File", self.last_dir, "Zip Files (*.zip)")
-        self.add_source(zipfile[0])
+        self.add_sources([zipfile[0]])
 
     def _update_series_view(self, srcname, series):
         """Updates the series view tree with a new source and updates the layout."""
@@ -262,15 +265,11 @@ def main(args=[]):
     style = pkg_resources.open_text(res, "DefaultUIStyle.css").read()
     app.setStyleSheet(style)
 
-    QtCore.QDir.addSearchPath("icons", str(pkg_resources.files(res)))  # add search path for icons
+    QDir.addSearchPath("icons", str(pkg_resources.files(res)))  # add search path for icons
 
     browser = DicomBrowser()
-
-    # add the directories passed as arguments to the directory queue to start loading
-    for i in args[1:]:
-        if os.path.exists(i):
-            browser.add_source(i)
-
+    # add the files or directories passed as arguments to the loading queue to start loading
+    browser.add_sources([i for i in args[1:] if os.path.exists(i)])
     browser.show()
 
     return app.exec()
