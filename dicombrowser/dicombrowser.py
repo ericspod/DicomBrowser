@@ -45,25 +45,6 @@ ui = re.sub(":/icons/", "icons:", ui, flags=re.DOTALL)  # fix icons paths
 Ui_DicomBrowserWin, _ = uic.loadUiType(StringIO(ui))  # create a local type definition
 
 
-class LoadWorker(QtCore.QRunnable):
-    """Loads Dicom data in a separate thread, updating the UI through the given signals."""
-
-    def __init__(self, src, status_signal, update_signal):
-        super().__init__()
-        self.src = src
-        self.status_signal = status_signal
-        self.update_signal = update_signal
-
-    def run(self):
-        series = load_dicom_source(self.src, self.status_signal.emit)
-
-        if series and all(len(s.filenames) > 0 for s in series):
-            for s in series:
-                s.sort_filenames()  # sort series contents by filename
-
-            self.update_signal.emit(self.src, series)
-
-
 class DicomBrowser(QtWidgets.QMainWindow, Ui_DicomBrowserWin):
     """
     The window class for the app which implements the UI functionality and the directory loading thread. It
@@ -135,11 +116,21 @@ class DicomBrowser(QtWidgets.QMainWindow, Ui_DicomBrowserWin):
         self.seriesSplit.moveSplitter(200, 1)
         self.viewMetaSplitter.moveSplitter(600, 1)
 
-    def add_source(self, src):
-        """Given `src`, a path to a directory or zip file, load data in a separate thread if `src` is not empty."""
+    def add_source(self, src: str | None):
+        """Given `src`, a directory/file/zip path, load data in a separate thread if `src` is not empty."""
         if src:
             self.last_dir = os.path.dirname(src)
-            QtCore.QThreadPool.globalInstance().start(LoadWorker(src, self.statusSignal, self.updateSignal))
+
+            def _load_source():
+                series = load_dicom_source(src, self.statusSignal.emit)
+
+                if series and all(len(s.filenames) > 0 for s in series):
+                    for s in series:
+                        s.sort_filenames()  # sort series contents by filename
+
+                    self.updateSignal.emit(src, series)
+
+            QtCore.QThreadPool.globalInstance().start(_load_source)
 
     def _open_dir_dialog(self):
         """Opens the open file dialog to choose a directory to scan for Dicoms."""
